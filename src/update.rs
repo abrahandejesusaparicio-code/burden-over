@@ -1,0 +1,198 @@
+//! Updates from GitHub Releases: on start-up, ask which release is the latest; if it's
+//! newer, the top bar offers "Actualizar", which downloads it over the installed copy
+//! and restarts the app.
+
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+pub const REPO: &str = "abrahandejesusaparicio-code/burden-over";
+
+/// The release file this platform updates itself from.
+#[cfg(windows)]
+const ASSET: &str = "BurdenOver-Windows.exe";
+#[cfg(not(windows))]
+const ASSET: &str = "burden-over-linux";
+
+#[derive(Clone, PartialEq, Debug)]
+pub enum State {
+    /// Checking, up to date, or the check couldn't run: nothing to show.
+    Idle,
+    Available(String),
+    /// 0.0–1.0 (or < 0 when the size is unknown)
+    Downloading(f32),
+    Restarting,
+    /// (what went wrong, the version to retry)
+    Failed(String, String),
+}
+
+#[derive(Clone)]
+pub struct Updater {
+    state: Arc<Mutex<State>>,
+    ctx: eframe::egui::Context,
+}
+
+fn agent(redirects: u32) -> ureq::Agent {
+    use ureq::tls::{RootCerts, TlsConfig};
+    ureq::Agent::config_builder()
+        .tls_config(TlsConfig::builder().root_certs(RootCerts::WebPki).build())
+        .timeout_connect(Some(Duration::from_secs(15)))
+        .max_redirects(redirects)
+        .http_status_as_error(false)
+        .user_agent(concat!("burden-over/", env!("CARGO_PKG_VERSION")))
+        .build()
+        .into()
+}
+
+fn parse(v: &str) -> Option<(u64, u64, u64)> {
+    let mut it = v.trim().trim_start_matches('v').split('.').map(|n| n.parse::<u64>().ok());
+    Some((it.next()??, it.next()??, it.next().flatten().unwrap_or(0)))
+}
+
+fn current() -> String {
+    std::env::var("BO_FAKE_VERSION").unwrap_or_else(|_| env!("CARGO_PKG_VERSION").to_string())
+}
+
+/// The tag of the latest release ("v1.2.0"). Uses the web redirect, not the API, so a
+/// classroom behind one IP doesn't hit GitHub's API rate limit.
+fn latest_tag() -> Option<String> {
+    let r = agent(0).get(format!("https://github.com/{REPO}/releases/latest")).call().ok()?;
+    let loc = r.headers().get("location")?.to_str().ok()?;
+    let tag = loc.trim_end_matches('/').rsplit('/').next()?.to_string();
+    parse(&tag).map(|_| tag)
+}
+
+/// Where the update goes: the installed copy (what the shortcuts open).
+fn target() -> PathBuf {
+    std::env::var_os("BO_UPDATE_TARGET").map(PathBuf::from).unwrap_or_else(crate::install::installed_exe)
+}
+
+/// Updates only make sense for the installed app, not a dev build or demo.
+pub fn enabled(demo: bool) -> bool {
+    if std::env::var("BO_FORCE_UPDATE").is_ok() {
+        return true;
+    }
+    let dev = std::env::current_exe().is_ok_and(|e| e.components().any(|c| c.as_os_str() == "target"));
+    !demo && !dev && std::env::var("BO_NO_UPDATE").is_err()
+}
+
+/// Leftover from replacing a running .exe on Windows (see `swap`).
+pub fn cleanup() {
+    let _ = std::fs::remove_file(target().with_extension("old"));
+}
+
+impl Updater {
+    pub fn new(ctx: eframe::egui::Context, check: bool) -> Self {
+        let u = Self { state: Arc::new(Mutex::new(State::Idle)), ctx };
+        if check {
+            let me = u.clone();
+            std::thread::spawn(move || {
+                let Some(tag) = latest_tag() else { return };
+                if parse(&tag) > parse(&current()) {
+                    me.set(State::Available(tag.trim_start_matches('v').to_string()));
+                    // test hook: press "Actualizar" by itself
+                    if std::env::var("BO_AUTOUPDATE").is_ok() {
+                        me.install();
+                    }
+                }
+            });
+        }
+        u
+    }
+
+    pub fn state(&self) -> State {
+        self.state.lock().unwrap().clone()
+    }
+
+    fn set(&self, s: State) {
+        *self.state.lock().unwrap() = s;
+        self.ctx.request_repaint();
+    }
+
+    /// Download, swap in, restart. Runs in the background.
+    pub fn install(&self) {
+        let (State::Available(ver) | State::Failed(_, ver)) = self.state() else { return };
+        self.set(State::Downloading(0.0));
+        let me = self.clone();
+        std::thread::spawn(move || match me.download_and_swap(&ver) {
+            Ok(exe) => {
+                me.set(State::Restarting);
+                let started = std::process::Command::new(&exe)
+                    .args(std::env::args_os().skip(1))
+                    .env("BO_NOTE", format!("Burden Over se actualizó a la versión {ver}."))
+                    // test hooks must not make the new copy update itself again
+                    .env_remove("BO_AUTOUPDATE")
+                    .env_remove("BO_FAKE_VERSION")
+                    .spawn();
+                match started {
+                    Ok(_) => me.ctx.send_viewport_cmd(eframe::egui::ViewportCommand::Close),
+                    Err(_) => me.set(State::Failed("Ya está actualizada: ábrela de nuevo.".into(), ver)),
+                }
+            }
+            Err(e) => me.set(State::Failed(e, ver)),
+        });
+    }
+
+    fn download_and_swap(&self, ver: &str) -> Result<PathBuf, String> {
+        let url = format!("https://github.com/{REPO}/releases/download/v{ver}/{ASSET}");
+        let mut resp = agent(10).get(&url).call().map_err(|_| "No pude descargarla.".to_string())?;
+        if resp.status() != 200 {
+            return Err("No encontré la descarga.".into());
+        }
+        let total = resp.body().content_length();
+        let mut reader = resp.body_mut().with_config().limit(300 * 1024 * 1024).reader();
+        let mut data = Vec::with_capacity(total.unwrap_or(0) as usize);
+        let mut buf = vec![0u8; 64 * 1024];
+        loop {
+            let n = reader.read(&mut buf).map_err(|_| "Se cortó la descarga.".to_string())?;
+            if n == 0 {
+                break;
+            }
+            data.extend_from_slice(&buf[..n]);
+            self.set(State::Downloading(total.map_or(-1.0, |t| data.len() as f32 / t.max(1) as f32)));
+        }
+        if total.is_some_and(|t| t != data.len() as u64) {
+            return Err("Se cortó la descarga.".into());
+        }
+        // a real program for this platform, not an error page
+        let magic: &[u8] = if cfg!(windows) { b"MZ" } else { b"\x7fELF" };
+        if data.len() < 1024 * 1024 || !data.starts_with(magic) {
+            return Err("La descarga no es válida.".into());
+        }
+        let exe = target();
+        swap(&exe, &data).map_err(|e| format!("No pude reemplazarla ({e})."))?;
+        Ok(exe)
+    }
+}
+
+/// Put `data` at `exe`, even while `exe` is the program running right now.
+fn swap(exe: &Path, data: &[u8]) -> std::io::Result<()> {
+    if let Some(d) = exe.parent() {
+        std::fs::create_dir_all(d)?;
+    }
+    let tmp = exe.with_extension("download");
+    std::fs::write(&tmp, data)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755))?;
+    }
+    // Windows won't overwrite a running .exe but lets it be renamed: move it aside first
+    #[cfg(windows)]
+    let old = exe.with_extension("old");
+    #[cfg(windows)]
+    {
+        let _ = std::fs::remove_file(&old);
+        if exe.exists() {
+            std::fs::rename(exe, &old)?;
+        }
+    }
+    let r = std::fs::rename(&tmp, exe);
+    if r.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+        #[cfg(windows)]
+        let _ = std::fs::rename(&old, exe);
+    }
+    r
+}

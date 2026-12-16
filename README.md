@@ -44,6 +44,7 @@ desbloquean.
 | 🎚️ **Tú eliges la calificación** | Excelente, Muy bueno, Bueno, Satisfactorio o Puede mejorar, para todas o **por materia** (o deja una materia para responderla tú). |
 | 🔐 **Recuerda tu sesión** | Entras una vez; si la sesión de Moodle expira, vuelve a entrar sola. |
 | 🔗 **Ver en Moodle** | Cada encuesta enviada tiene su enlace, para comprobarla. |
+| 🔄 **Se actualiza sola** | Cuando hay versión nueva aparece **Actualizar** arriba: un clic la descarga, la instala y reinicia la app. |
 | 📦 **Un solo archivo** | Sin instalar nada más. Al abrirlo se instala solo y crea sus accesos directos. |
 
 <div align="center">
@@ -53,7 +54,7 @@ desbloquean.
 ## 📥 Instalación
 
 > [!TIP]
-> Descarga siempre desde **[Releases](https://github.com/abrahandejesusaparicio-code/burden-over/releases/latest)**. Abrir una versión nueva actualiza la que ya tienes.
+> Descarga desde **[Releases](https://github.com/abrahandejesusaparicio-code/burden-over/releases/latest)** solo la primera vez. Desde la versión 1.2 la app avisa cuando hay una nueva: pulsa **Actualizar a la versión…** en la barra de arriba y se actualiza sola.
 
 ### 🪟 Windows
 
@@ -77,6 +78,13 @@ unzip BurdenOver-Linux.zip && ./BurdenOver
 
 La primera vez se copia a `~/.local/bin/burden-over` y crea su entrada en el **menú de aplicaciones**
 (y en el escritorio, si tienes carpeta de escritorio). Funciona en Wayland y X11.
+
+### 🔄 Actualizar
+
+Al abrirse, la app pregunta a GitHub cuál es la última versión. Si hay una más nueva, aparece
+**Actualizar a la versión X** en la barra de arriba: la descarga, reemplaza la copia instalada y se
+reinicia (sin la advertencia de Windows, porque no pasa por el navegador). Si tienes la 1.1 o
+anterior, descarga la nueva a mano una vez y ábrela.
 
 ### 🗑️ Desinstalar
 
@@ -114,7 +122,7 @@ veces tarda en desbloquear la siguiente) y luego en todos los cursos, antes de d
 
 ## 🔐 Privacidad
 
-- Solo habla con `moodle.ulatina.edu.pa`. No hay servidores propios, ni analíticas, ni telemetría.
+- Solo habla con `moodle.ulatina.edu.pa` y, para buscar actualizaciones, con `github.com`. No hay servidores propios, ni analíticas, ni telemetría.
 - Guarda sus datos en `~/.config/moodle-opinion-bot/` (Linux) o `%APPDATA%\moodle-opinion-bot\` (Windows):
 
 | Archivo | Contenido |
@@ -142,7 +150,15 @@ cargo run --release -- --demo      # datos de prueba, sin tocar Moodle
 ```bash
 rustup target add x86_64-pc-windows-gnu
 sudo pacman -S mingw-w64-gcc
-./package.sh                       # → dist/BurdenOver-Linux.zip y dist/BurdenOver-Windows.exe
+./package.sh                       # → dist/: BurdenOver-Linux.zip, BurdenOver-Windows.exe, burden-over-linux
+```
+
+**Publicar una versión:** sube `version` en `Cargo.toml`, ejecuta `./package.sh` y crea un release
+`vX.Y.Z` con los **tres** archivos de `dist/` (el actualizador busca `BurdenOver-Windows.exe` y
+`burden-over-linux` por nombre):
+
+```bash
+gh release create vX.Y.Z dist/* --title "Burden Over X.Y.Z" --notes "…"
 ```
 
 <details>
@@ -158,6 +174,9 @@ sudo pacman -S mingw-w64-gcc
 | `BO_USER=…` | Rellena el ID. |
 | `BO_HELP=1` | Abre la ayuda. |
 | `BO_NO_INSTALL=1` | No se autoinstala al abrirse. |
+| `BO_NO_UPDATE=1` | No busca actualizaciones. |
+| `BO_FORCE_UPDATE=1 BO_FAKE_VERSION=1.0.0` | Busca actualizaciones aunque sea una compilación de desarrollo, fingiendo ser esa versión. |
+| `BO_UPDATE_TARGET=ruta BO_AUTOUPDATE=1` | Instala la actualización en *ruta* y la aplica sin pulsar nada. |
 
 </details>
 
@@ -172,6 +191,7 @@ src/
 ├── moodle.rs    cliente de la API de Moodle (con la cadena TLS de ULatina incluida)
 ├── creds.rs     «Recordar mis datos» (DPAPI en Windows)
 ├── install.rs   autoinstalación, accesos directos y desinstalación
+├── update.rs    busca versiones nuevas en GitHub y se actualiza
 ├── bot.rs       la mascota animada
 └── draw.rs      dibujo: iconos, formas, degradados
 ```
@@ -194,7 +214,7 @@ submitted; this app finds every pending one across all your courses and submits 
 the rating you choose (globally or per course), follows surveys that unlock in a chain, and verifies
 nothing is left.
 
-- **Download:** [Releases](https://github.com/abrahandejesusaparicio-code/burden-over/releases/latest): `BurdenOver-Windows.exe` or `BurdenOver-Linux.zip`. It installs itself on first run.
+- **Download:** [Releases](https://github.com/abrahandejesusaparicio-code/burden-over/releases/latest): `BurdenOver-Windows.exe` or `BurdenOver-Linux.zip`. It installs itself on first run and, from 1.2 on, updates itself in one click.
 - **How:** Moodle's mobile web-service API (`moodle_mobile_app`), not browser automation.
 - **Privacy:** talks only to the university's Moodle. Optional "remember me" stores your credentials locally (DPAPI-encrypted on Windows, a `0600` file on Linux).
 - **Build:** `cargo build --release`; try it offline with `--demo`.

@@ -10,6 +10,7 @@ mod draw;
 mod engine;
 mod install;
 mod moodle;
+mod update;
 
 use eframe::egui::{self, FontData, FontDefinitions, FontFamily};
 use std::sync::Arc;
@@ -40,6 +41,7 @@ fn main() -> eframe::Result {
         return Ok(());
     }
     let demo = std::env::args().any(|a| a == "--demo");
+    update::cleanup();
     let menu = if cfg!(windows) { "el menú Inicio" } else { "el menú de aplicaciones" };
     let note = match if demo { install::Outcome::Skipped } else { install::ensure_installed() } {
         install::Outcome::Fresh { desktop: true } => Some(format!("Listo: te dejé un acceso directo en el escritorio y en {menu}.")),

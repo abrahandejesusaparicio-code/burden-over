@@ -65,6 +65,7 @@ pub struct App {
     /// per-course rating that overrides `opcion`; 0 = leave it for the student
     por_materia: HashMap<String, usize>,
     sheet_open: bool,
+    upd: crate::update::Updater,
 }
 
 fn materia_file() -> std::path::PathBuf {
@@ -129,6 +130,7 @@ impl App {
                 Err(_) => std::fs::read_to_string(materia_file()).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default(),
             },
             sheet_open: std::env::var("BO_SHEET").is_ok(),
+            upd: crate::update::Updater::new(cc.egui_ctx.clone(), crate::update::enabled(demo)),
         }
     }
 
@@ -331,6 +333,57 @@ impl App {
         if r.clicked() {
             self.help_open = !self.help_open;
             self.user_open = false;
+        }
+        self.update_pill(ui, p, s, hr.min.x - 12.0);
+    }
+
+    /// "Actualizar a la versión X" in the top bar, ending at `right`.
+    fn update_pill(&mut self, ui: &mut egui::Ui, p: &Painter, s: &Shared, right: f32) {
+        use crate::update::State;
+        let st = self.upd.state();
+        let t = ui.input(|i| i.time);
+        // don't swap the app out from under a send in progress
+        let busy = s.phase == Phase::Filling;
+        let (label, clickable) = match &st {
+            State::Idle => return,
+            State::Available(v) => (format!("Actualizar a la versión {v}"), !busy),
+            State::Downloading(f) if *f >= 0.0 => (format!("Actualizando… {}%", (f * 100.0) as u32), false),
+            State::Downloading(_) => ("Actualizando…".to_string(), false),
+            State::Restarting => ("Reiniciando…".to_string(), false),
+            State::Failed(e, _) => (format!("{e} Reintentar"), !busy),
+        };
+        let tw = text_w(p, &label, 14.0, "inter-m");
+        let r = Rect::from_min_max(pos2(right - tw - 50.0, 12.0), pos2(right, 42.0));
+        let resp = ui.interact(r, Id::new("updpill"), Sense::click());
+        if clickable {
+            hand(&resp);
+        }
+        let lift = if clickable && resp.hovered() { -1.0 } else { 0.0 };
+        let r2 = r.translate(vec2(0.0, lift));
+        match &st {
+            State::Failed(..) => {
+                p.rect_filled(r2, 15.0, rgba(0xc0473b, 0.22));
+                p.rect_stroke(r2, 15.0, Stroke::new(1.0, rgba(0xe08a7f, 0.6)), StrokeKind::Inside);
+            }
+            _ => grad_rrect(p, r2, 15.0, BTN, BTN2),
+        }
+        if busy && matches!(st, State::Available(_) | State::Failed(..)) {
+            p.rect_filled(r2, 15.0, rgba(0x2d241e, 0.35));
+        }
+        if let State::Downloading(f) = st {
+            if f > 0.0 {
+                let fill = Rect::from_min_max(r2.min, pos2(r2.min.x + r2.width() * f.min(1.0), r2.max.y));
+                p.rect_filled(fill, 15.0, rgba(0xffffff, 0.16));
+            }
+        }
+        let c = pos2(r2.min.x + 21.0, r2.center().y);
+        match &st {
+            State::Available(_) | State::Failed(..) => icon(p, Icon::Refresh, Rect::from_center_size(c, vec2(17.0, 17.0)), Color32::WHITE, 2.0),
+            _ => spinner(p, c, 7.5, t, Color32::WHITE, rgba(0xffffff, 0.3), 2.0),
+        }
+        p.text(pos2(r2.min.x + 37.0, r2.center().y), Align2::LEFT_CENTER, &label, font(14.0, "inter-m"), Color32::WHITE);
+        if clickable && resp.clicked() {
+            self.upd.install();
         }
     }
 

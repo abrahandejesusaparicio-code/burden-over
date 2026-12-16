@@ -1,6 +1,6 @@
 [package]
 name = "burden-over"
-version = "1.1.0"
+version = "1.2.0"
 edition = "2024"
 description = "Envía tus encuestas pendientes de Moodle ULatina en un solo paso."
 license = "MIT"
