@@ -44,7 +44,7 @@ desbloquean.
 | 🎚️ **Tú eliges la calificación** | Excelente, Muy bueno, Bueno, Satisfactorio o Puede mejorar, para todas o **por materia** (o deja una materia para responderla tú). |
 | 🔐 **Recuerda tu sesión** | Entras una vez; si la sesión de Moodle expira, vuelve a entrar sola. |
 | 🔗 **Ver en Moodle** | Cada encuesta enviada tiene su enlace, para comprobarla. |
-| 🔄 **Se actualiza sola** | Cuando hay versión nueva aparece **Actualizar** arriba: un clic la descarga, la instala y reinicia la app. |
+| 🔄 **Se actualiza sola** | Cuando hay versión nueva, te muestra las novedades y con **Actualizar ahora** se descarga, se instala y se reinicia. |
 | 📦 **Un solo archivo** | Sin instalar nada más. Al abrirlo se instala solo y crea sus accesos directos. |
 
 <div align="center">
@@ -82,9 +82,14 @@ La primera vez se copia a `~/.local/bin/burden-over` y crea su entrada en el **m
 ### 🔄 Actualizar
 
 Al abrirse, la app pregunta a GitHub cuál es la última versión. Si hay una más nueva, aparece
-**Actualizar a la versión X** en la barra de arriba: la descarga, reemplaza la copia instalada y se
-reinicia (sin la advertencia de Windows, porque no pasa por el navegador). Si tienes una copia
-anterior a la 1.1, descarga la nueva a mano una vez y ábrela.
+**Nueva versión X** en la barra de arriba. Al pulsarlo ves las novedades y dos opciones:
+
+- **Actualizar ahora**: la descarga, reemplaza la copia instalada y reinicia la app (sin la
+  advertencia de Windows, porque no pasa por el navegador).
+- **Más tarde**: la oculta hasta la próxima vez que abras la app.
+
+También puedes buscar cuando quieras: menú de usuario → **Buscar actualizaciones** (ahí mismo
+ves qué versión tienes). Si tienes una copia anterior a la 1.1, descarga la nueva a mano una vez y ábrela.
 
 ### 🗑️ Desinstalar
 
@@ -153,13 +158,19 @@ sudo pacman -S mingw-w64-gcc
 ./package.sh                       # → dist/: BurdenOver-Linux.zip, BurdenOver-Windows.exe, burden-over-linux
 ```
 
-**Publicar una versión:** sube `version` en `Cargo.toml`, ejecuta `./package.sh` y crea un release
-`vX.Y.Z` con los **tres** archivos de `dist/` (el actualizador busca `BurdenOver-Windows.exe` y
-`burden-over-linux` por nombre):
+### 🚀 Publicar una versión
+
+Haz commit de tus cambios y ejecuta:
 
 ```bash
-gh release create vX.Y.Z dist/* --title "Burden Over X.Y.Z" --notes "…"
+./release.sh 1.2.0 "Arreglé tal cosa" "Añadí tal otra"
 ```
+
+Sube la versión en `Cargo.toml`, compila Linux y Windows, hace commit y tag, y publica el release
+en GitHub con los tres archivos que necesita el actualizador. Cada frase es un punto de las
+**novedades** que verán tus compañeros antes de actualizar. Las apps instaladas la verán la
+próxima vez que se abran. El script se niega si hay cambios sin commit, si la versión ya existe o
+no es mayor que la actual, o si falta algún archivo (por ejemplo, sin `mingw-w64-gcc`).
 
 <details>
 <summary><b>Variables para desarrollo</b></summary>
@@ -177,6 +188,8 @@ gh release create vX.Y.Z dist/* --title "Burden Over X.Y.Z" --notes "…"
 | `BO_NO_UPDATE=1` | No busca actualizaciones. |
 | `BO_FORCE_UPDATE=1 BO_FAKE_VERSION=1.0.0` | Busca actualizaciones aunque sea una compilación de desarrollo, fingiendo ser esa versión. |
 | `BO_UPDATE_TARGET=ruta BO_AUTOUPDATE=1` | Instala la actualización en *ruta* y la aplica sin pulsar nada. |
+| `BO_UPD_OPEN=1` | Abre la tarjeta de novedades en cuanto hay una actualización. |
+| `BO_MANUAL_CHECK=1` | Como pulsar *Buscar actualizaciones* al abrir. |
 
 </details>
 

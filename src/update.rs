@@ -1,6 +1,6 @@
-//! Updates from GitHub Releases: on start-up, ask which release is the latest; if it's
-//! newer, the top bar offers "Actualizar", which downloads it over the installed copy
-//! and restarts the app.
+//! Updates from GitHub Releases: on start-up (or from the menu's "Buscar actualizaciones"),
+//! ask which release is the latest; if it's newer, the top bar offers it with its notes,
+//! and "Actualizar ahora" downloads it over the installed copy and restarts the app.
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -17,8 +17,10 @@ const ASSET: &str = "burden-over-linux";
 
 #[derive(Clone, PartialEq, Debug)]
 pub enum State {
-    /// Checking, up to date, or the check couldn't run: nothing to show.
+    /// Up to date, dismissed, or the check couldn't run: nothing to show.
     Idle,
+    /// A check the student asked for is running.
+    Checking,
     Available(String),
     /// 0.0–1.0 (or < 0 when the size is unknown)
     Downloading(f32),
@@ -30,6 +32,10 @@ pub enum State {
 #[derive(Clone)]
 pub struct Updater {
     state: Arc<Mutex<State>>,
+    /// what's new in the available version, from its release notes
+    notes: Arc<Mutex<String>>,
+    /// one-off answer to a manual check ("Ya tienes la última versión")
+    message: Arc<Mutex<Option<String>>>,
     ctx: eframe::egui::Context,
 }
 
@@ -50,7 +56,7 @@ fn parse(v: &str) -> Option<(u64, u64, u64)> {
     Some((it.next()??, it.next()??, it.next().flatten().unwrap_or(0)))
 }
 
-fn current() -> String {
+pub fn current() -> String {
     std::env::var("BO_FAKE_VERSION").unwrap_or_else(|_| env!("CARGO_PKG_VERSION").to_string())
 }
 
@@ -61,6 +67,60 @@ fn latest_tag() -> Option<String> {
     let loc = r.headers().get("location")?.to_str().ok()?;
     let tag = loc.trim_end_matches('/').rsplit('/').next()?.to_string();
     parse(&tag).map(|_| tag)
+}
+
+/// The "Nuevo" part of a release's notes as plain lines (best effort; "" if unavailable).
+fn notes_for(tag: &str) -> String {
+    let url = format!("https://api.github.com/repos/{REPO}/releases/tags/{tag}");
+    let Ok(mut r) = agent(5).get(&url).header("Accept", "application/vnd.github+json").call() else { return String::new() };
+    if r.status() != 200 {
+        return String::new();
+    }
+    let body = r.body_mut().read_to_string().ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok());
+    clean_notes(body.as_ref().and_then(|v| v["body"].as_str()).unwrap_or(""))
+}
+
+/// Markdown release notes → a few short plain lines: top-level points only (first
+/// sentence each), no headings, tables, emoji (the app's font has none) or downloads part.
+fn clean_notes(md: &str) -> String {
+    let is_emoji = |c: char| matches!(c as u32, 0x1F000..=0x1FAFF | 0x2600..=0x27BF | 0x2B00..=0x2BFF | 0xFE0F | 0x200D);
+    md.lines()
+        .take_while(|l| !l.trim().to_lowercase().starts_with("### descargas"))
+        // sub-points are indented: skip them
+        .filter(|l| !l.starts_with([' ', '\t']))
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#') && !l.starts_with('|'))
+        .map(|l| {
+            let bullet = l.starts_with("- ") || l.starts_with("* ");
+            let text: String = l.trim_start_matches(['-', '*', ' ']).replace("**", "").replace(['`', '*'], "").chars().filter(|c| !is_emoji(*c)).collect();
+            let text = text.trim();
+            let first = match text.find(". ") {
+                Some(i) => &text[..=i],
+                None => text,
+            };
+            if bullet { format!("•  {first}") } else { first.to_string() }
+        })
+        .take(4)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn notes_are_short_and_plain() {
+        let md = "## 🌅 Burden Over 1.1.0\n\n### Nuevo\n- 🔐 **Recordar mis datos**: entras una vez y listo. Si expira, entra sola.\n  - En Windows va cifrada.\n- 🔄 **Se actualiza sola**: un clic.\n\n### Descargas\n| a | b |\nOtra cosa.";
+        assert_eq!(clean_notes(md), "•  Recordar mis datos: entras una vez y listo.\n•  Se actualiza sola: un clic.");
+    }
+
+    #[test]
+    fn versions_compare_numerically() {
+        assert!(parse("v1.10.0") > parse("1.9.9"));
+        assert!(parse("v1.1.0") == parse("1.1"));
+        assert!(parse("releases").is_none());
+    }
 }
 
 /// Where the update goes: the installed copy (what the shortcuts open).
@@ -84,21 +144,71 @@ pub fn cleanup() {
 
 impl Updater {
     pub fn new(ctx: eframe::egui::Context, check: bool) -> Self {
-        let u = Self { state: Arc::new(Mutex::new(State::Idle)), ctx };
+        let u = Self {
+            state: Arc::new(Mutex::new(State::Idle)),
+            notes: Arc::default(),
+            message: Arc::default(),
+            ctx,
+        };
         if check {
-            let me = u.clone();
-            std::thread::spawn(move || {
-                let Some(tag) = latest_tag() else { return };
-                if parse(&tag) > parse(&current()) {
-                    me.set(State::Available(tag.trim_start_matches('v').to_string()));
+            u.check(false);
+        } else if std::env::var("BO_MANUAL_CHECK").is_ok() {
+            // test hook: as if "Buscar actualizaciones" was clicked
+            u.check(true);
+        }
+        u
+    }
+
+    /// `manual`: the student asked, so show "Buscando…" and always answer.
+    pub fn check(&self, manual: bool) {
+        if !matches!(self.state(), State::Idle | State::Failed(..)) {
+            return;
+        }
+        if manual {
+            self.set(State::Checking);
+        }
+        let me = self.clone();
+        std::thread::spawn(move || {
+            let tag = latest_tag();
+            match &tag {
+                Some(t) if parse(t) > parse(&current()) => {
+                    *me.notes.lock().unwrap() = notes_for(t);
+                    me.set(State::Available(t.trim_start_matches('v').to_string()));
                     // test hook: press "Actualizar" by itself
                     if std::env::var("BO_AUTOUPDATE").is_ok() {
                         me.install();
                     }
+                    return;
                 }
-            });
+                Some(_) if manual => me.say(format!("Ya tienes la última versión ({}).", current())),
+                None if manual => me.say("No pude buscar actualizaciones. ¿Hay internet?".into()),
+                _ => {}
+            }
+            if me.state() == State::Checking {
+                me.set(State::Idle);
+            }
+        });
+    }
+
+    fn say(&self, m: String) {
+        *self.message.lock().unwrap() = Some(m);
+        self.ctx.request_repaint();
+    }
+
+    /// The answer to a manual check, once.
+    pub fn take_message(&self) -> Option<String> {
+        self.message.lock().unwrap().take()
+    }
+
+    pub fn notes(&self) -> String {
+        self.notes.lock().unwrap().clone()
+    }
+
+    /// "Más tarde": hide the offer until the next start (or the next manual check).
+    pub fn dismiss(&self) {
+        if matches!(self.state(), State::Available(_) | State::Failed(..)) {
+            self.set(State::Idle);
         }
-        u
     }
 
     pub fn state(&self) -> State {

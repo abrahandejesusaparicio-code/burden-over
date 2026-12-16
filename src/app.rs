@@ -66,6 +66,11 @@ pub struct App {
     por_materia: HashMap<String, usize>,
     sheet_open: bool,
     upd: crate::update::Updater,
+    /// the "what's new" card under the update pill
+    upd_open: bool,
+    upd_pill: Rect,
+    /// when `note` started showing
+    note_at: f64,
 }
 
 fn materia_file() -> std::path::PathBuf {
@@ -131,6 +136,10 @@ impl App {
             },
             sheet_open: std::env::var("BO_SHEET").is_ok(),
             upd: crate::update::Updater::new(cc.egui_ctx.clone(), crate::update::enabled(demo)),
+            // test hook: open the "what's new" card as soon as an update shows up
+            upd_open: std::env::var("BO_UPD_OPEN").is_ok(),
+            upd_pill: Rect::NOTHING,
+            note_at: 0.0,
         }
     }
 
@@ -340,13 +349,21 @@ impl App {
     /// "Actualizar a la versión X" in the top bar, ending at `right`.
     fn update_pill(&mut self, ui: &mut egui::Ui, p: &Painter, s: &Shared, right: f32) {
         use crate::update::State;
-        let st = self.upd.state();
         let t = ui.input(|i| i.time);
+        if let Some(m) = self.upd.take_message() {
+            self.note = Some(m);
+            self.note_at = t - 0.6;
+        }
+        let st = self.upd.state();
+        if !matches!(st, State::Available(_)) && std::env::var("BO_UPD_OPEN").is_err() {
+            self.upd_open = false;
+        }
         // don't swap the app out from under a send in progress
         let busy = s.phase == Phase::Filling;
         let (label, clickable) = match &st {
             State::Idle => return,
-            State::Available(v) => (format!("Actualizar a la versión {v}"), !busy),
+            State::Checking => ("Buscando actualizaciones…".to_string(), false),
+            State::Available(v) => (format!("Nueva versión {v}"), true),
             State::Downloading(f) if *f >= 0.0 => (format!("Actualizando… {}%", (f * 100.0) as u32), false),
             State::Downloading(_) => ("Actualizando…".to_string(), false),
             State::Restarting => ("Reiniciando…".to_string(), false),
@@ -354,6 +371,7 @@ impl App {
         };
         let tw = text_w(p, &label, 14.0, "inter-m");
         let r = Rect::from_min_max(pos2(right - tw - 50.0, 12.0), pos2(right, 42.0));
+        self.upd_pill = r;
         let resp = ui.interact(r, Id::new("updpill"), Sense::click());
         if clickable {
             hand(&resp);
@@ -367,7 +385,7 @@ impl App {
             }
             _ => grad_rrect(p, r2, 15.0, BTN, BTN2),
         }
-        if busy && matches!(st, State::Available(_) | State::Failed(..)) {
+        if busy && matches!(st, State::Failed(..)) {
             p.rect_filled(r2, 15.0, rgba(0x2d241e, 0.35));
         }
         if let State::Downloading(f) = st {
@@ -383,7 +401,14 @@ impl App {
         }
         p.text(pos2(r2.min.x + 37.0, r2.center().y), Align2::LEFT_CENTER, &label, font(14.0, "inter-m"), Color32::WHITE);
         if clickable && resp.clicked() {
-            self.upd.install();
+            match st {
+                State::Available(_) => {
+                    self.upd_open = !self.upd_open;
+                    self.user_open = false;
+                    self.help_open = false;
+                }
+                _ => self.upd.install(),
+            }
         }
     }
 
@@ -407,25 +432,40 @@ impl App {
         if self.confirm_remove.is_some_and(|t0| now_t - t0 > 5.0) {
             self.confirm_remove = None;
         }
+        if self.upd_open {
+            self.update_card(ui, &fp, s, click, pos);
+        }
         if self.user_open {
-            let items: [(&str, &str); 2] = [
+            let items: [(&str, &str); 3] = [
+                ("update", "Buscar actualizaciones"),
                 ("logout", "Cerrar sesión"),
                 ("remove", if self.confirm_remove.is_some() { "¿Seguro? Se borra la app y tu sesión" } else { "Quitar de este equipo" }),
             ];
-            let r = Rect::from_min_size(pos2(w - 264.0, 52.0), vec2(250.0, 12.0 + 44.0 * items.len() as f32));
+            let r = Rect::from_min_size(pos2(w - 264.0, 52.0), vec2(250.0, 12.0 + 44.0 * items.len() as f32 + 30.0));
             card(&fp, r, 12.0);
+            fp.line_segment([pos2(r.min.x + 14.0, r.max.y - 34.0), pos2(r.max.x - 14.0, r.max.y - 34.0)], Stroke::new(1.0, LINE));
+            fp.text(pos2(r.min.x + 18.0, r.max.y - 17.0), Align2::LEFT_CENTER, format!("Burden Over {}", crate::update::current()), font(12.5, "inter"), FAINT);
             let _ = s;
             for (k, (key, label)) in items.iter().enumerate() {
                 let br = Rect::from_min_size(r.min + vec2(6.0, 6.0 + 44.0 * k as f32), vec2(r.width() - 12.0, 40.0));
                 let resp = ui.interact(br, Id::new(("menu", *key)), Sense::click());
                 hand(&resp);
+                let danger = *key == "remove";
                 if resp.hovered() {
-                    fp.rect_filled(br, 8.0, if k == 0 { rgb(0xf3ede5) } else { ERRTINT });
+                    fp.rect_filled(br, 8.0, if danger { ERRTINT } else { rgb(0xf3ede5) });
                 }
-                let col = if k == 0 { INK } else { ERR };
+                let col = if danger { ERR } else { INK };
                 fp.text(br.left_center() + vec2(12.0, 0.0), Align2::LEFT_CENTER, *label, font(14.5, "inter"), col);
                 if resp.clicked() {
                     match *key {
+                        "update" => {
+                            self.user_open = false;
+                            if matches!(self.upd.state(), crate::update::State::Available(_)) {
+                                self.upd_open = true;
+                            } else {
+                                self.upd.check(true);
+                            }
+                        }
                         "logout" => {
                             self.user_open = false;
                             self.eng.logout();
@@ -450,9 +490,64 @@ impl App {
         }
     }
 
+    /// Under the "Nueva versión" pill: what's new, "Actualizar ahora" and "Más tarde".
+    fn update_card(&mut self, ui: &mut egui::Ui, fp: &Painter, s: &Shared, click: bool, pos: Option<Pos2>) {
+        let crate::update::State::Available(ver) = self.upd.state() else { return };
+        let cw = 360.0;
+        let inner = cw - 44.0;
+        let x0 = (self.upd_pill.max.x - cw).max(12.0);
+        let notes = self.upd.notes();
+        let notes = if notes.is_empty() { "Mejoras y correcciones.".to_string() } else { notes };
+        let g = wrapped(fp, &notes, 13.5, "inter", INK2, inner);
+        let busy = s.phase == Phase::Filling;
+        let h = 98.0 + g.size().y + 76.0 + if busy { 22.0 } else { 0.0 };
+        let r = Rect::from_min_size(pos2(x0, 52.0), vec2(cw, h));
+        card(fp, r, 14.0);
+        let x = r.min.x + 22.0;
+        fp.text(pos2(x, r.min.y + 34.0), Align2::LEFT_CENTER, format!("Versión {ver} disponible"), font(21.0, "serif"), INK);
+        fp.text(pos2(x, r.min.y + 62.0), Align2::LEFT_CENTER, format!("Tienes la {}. Novedades:", crate::update::current()), font(13.0, "inter"), MUTED);
+        let ny = r.min.y + 84.0;
+        fp.galley(pos2(x, ny), g.clone(), INK2);
+
+        let by = ny + g.size().y + 22.0;
+        let br = Rect::from_min_size(pos2(x, by), vec2(176.0, 42.0));
+        let resp = ui.interact(br, Id::new("upd_now"), Sense::click());
+        if !busy {
+            hand(&resp);
+        }
+        let lift = if resp.hovered() && !busy { -1.0 } else { 0.0 };
+        let br2 = br.translate(vec2(0.0, lift));
+        let (a, b) = if busy { (rgb(0xd3b29a), rgb(0xc9a68c)) } else { (BTN, BTN2) };
+        grad_rrect(fp, br2, 11.0, a, b);
+        icon(fp, Icon::Refresh, Rect::from_center_size(pos2(br2.min.x + 24.0, br2.center().y), vec2(17.0, 17.0)), Color32::WHITE, 2.0);
+        fp.text(pos2(br2.min.x + 42.0, br2.center().y), Align2::LEFT_CENTER, "Actualizar ahora", font(14.5, "inter-m"), Color32::WHITE);
+        if resp.clicked() && !busy {
+            self.upd_open = false;
+            self.upd.install();
+        }
+        let lr = Rect::from_min_size(pos2(br.max.x + 12.0, by), vec2(110.0, 42.0));
+        let later = ui.interact(lr, Id::new("upd_later"), Sense::click());
+        hand(&later);
+        if later.hovered() {
+            fp.rect_filled(lr, 10.0, rgb(0xf3ede5));
+        }
+        fp.text(lr.center(), Align2::CENTER_CENTER, "Más tarde", font(14.5, "inter-m"), INK2);
+        if later.clicked() {
+            self.upd_open = false;
+            self.upd.dismiss();
+        }
+        if busy {
+            fp.text(pos2(x, by + 56.0), Align2::LEFT_CENTER, "Espera a que terminen de enviarse las encuestas.", font(12.5, "inter"), FAINT);
+        }
+        fp.text(pos2(x, r.max.y - 14.0), Align2::LEFT_CENTER, "Se descarga, se instala y la app se reinicia sola.", font(12.0, "inter"), FAINT);
+        if click && pos.is_some_and(|q| !r.contains(q) && !self.upd_pill.contains(q)) {
+            self.upd_open = false;
+        }
+    }
+
     fn toast(&mut self, ui: &mut egui::Ui, t: f64, w: f32, h: f32) {
         let Some(msg) = self.note.clone() else { return };
-        let start = 0.6;
+        let start = self.note_at + 0.6;
         let k = (t - start) as f32;
         if k > 9.0 {
             self.note = None;
