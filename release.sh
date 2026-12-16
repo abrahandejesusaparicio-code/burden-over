@@ -20,9 +20,9 @@ if [ "$CUR" = "$VER" ] || [ "$(printf '%s\n%s\n' "$CUR" "$VER" | sort -V | tail 
 fi
 
 sed -i "0,/^version = \".*\"/s//version = \"$VER\"/" Cargo.toml
-rm -f dist/BurdenOver-Windows.exe dist/BurdenOver-Linux.zip dist/burden-over-linux
+rm -f dist/BurdenOver-Windows.exe dist/BurdenOver-Linux.zip
 ./package.sh
-for f in BurdenOver-Windows.exe BurdenOver-Linux.zip burden-over-linux; do
+for f in BurdenOver-Windows.exe BurdenOver-Linux.zip; do
   if [ ! -f "dist/$f" ]; then
     echo "Falta dist/$f: no publico nada."; git checkout Cargo.toml Cargo.lock; exit 1
   fi
@@ -40,13 +40,13 @@ NOTES+="
 | 🪟 Windows | \`BurdenOver-Windows.exe\`: ábrelo y se instala solo (si Windows avisa: *Más información → Ejecutar de todas formas*). |
 | 🐧 Linux | \`BurdenOver-Linux.zip\`: descomprímelo y abre \`BurdenOver\`. |
 
-¿Ya la tienes instalada? No descargues nada: abre la app y pulsa **Nueva versión $VER** arriba.
-\`burden-over-linux\` es el archivo que usa el actualizador en Linux."
+Descarga solo el archivo de tu sistema (no necesitas *Source code*).
+¿Ya la tienes instalada? No descargues nada: abre la app y pulsa **Nueva versión $VER** arriba."
 
 git add Cargo.toml Cargo.lock
 git commit -qm "Release $VER"
 git tag "v$VER"
 git push -q origin HEAD "v$VER"
-gh release create "v$VER" dist/BurdenOver-Windows.exe dist/BurdenOver-Linux.zip dist/burden-over-linux \
+gh release create "v$VER" dist/BurdenOver-Windows.exe dist/BurdenOver-Linux.zip \
   --verify-tag --latest --title "Burden Over $VER" --notes "$NOTES"
 echo "Publicada la $VER. Las apps instaladas la verán la próxima vez que se abran."

@@ -155,7 +155,7 @@ cargo run --release -- --demo      # datos de prueba, sin tocar Moodle
 ```bash
 rustup target add x86_64-pc-windows-gnu
 sudo pacman -S mingw-w64-gcc
-./package.sh                       # → dist/: BurdenOver-Linux.zip, BurdenOver-Windows.exe, burden-over-linux
+./package.sh                       # → dist/BurdenOver-Linux.zip y dist/BurdenOver-Windows.exe
 ```
 
 ### 🚀 Publicar una versión
@@ -167,7 +167,7 @@ Haz commit de tus cambios y ejecuta:
 ```
 
 Sube la versión en `Cargo.toml`, compila Linux y Windows, hace commit y tag, y publica el release
-en GitHub con los tres archivos que necesita el actualizador. Cada frase es un punto de las
+en GitHub con los dos archivos de descarga (el actualizador usa esos mismos). Cada frase es un punto de las
 **novedades** que verán tus compañeros antes de actualizar. Las apps instaladas la verán la
 próxima vez que se abran. El script se niega si hay cambios sin commit, si la versión ya existe o
 no es mayor que la actual, o si falta algún archivo (por ejemplo, sin `mingw-w64-gcc`).

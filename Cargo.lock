@@ -198,6 +198,7 @@ dependencies = [
  "eframe",
  "embed-resource",
  "image",
+ "miniz_oxide 0.8.9",
  "mslnk",
  "open",
  "serde",

@@ -32,5 +32,9 @@ mslnk = "0.1"
 winreg = "0.55"
 windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Security_Cryptography"] }
 
+# unzips the Linux release in the updater (already pulled in by the PNG decoder)
+[target.'cfg(not(windows))'.dependencies]
+miniz_oxide = "0.8"
+
 [build-dependencies]
 embed-resource = "3"

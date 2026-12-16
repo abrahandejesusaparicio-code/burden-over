@@ -9,11 +9,14 @@ use std::time::Duration;
 
 pub const REPO: &str = "abrahandejesusaparicio-code/burden-over";
 
-/// The release file this platform updates itself from.
+/// The release file this platform updates itself from: the same one people download.
 #[cfg(windows)]
 const ASSET: &str = "BurdenOver-Windows.exe";
 #[cfg(not(windows))]
-const ASSET: &str = "burden-over-linux";
+const ASSET: &str = "BurdenOver-Linux.zip";
+/// The program inside the Linux zip.
+#[cfg(not(windows))]
+const ZIPPED: &str = "BurdenOver";
 
 #[derive(Clone, PartialEq, Debug)]
 pub enum State {
@@ -113,6 +116,17 @@ mod tests {
     fn notes_are_short_and_plain() {
         let md = "## 🌅 Burden Over 1.1.0\n\n### Nuevo\n- 🔐 **Recordar mis datos**: entras una vez y listo. Si expira, entra sola.\n  - En Windows va cifrada.\n- 🔄 **Se actualiza sola**: un clic.\n\n### Descargas\n| a | b |\nOtra cosa.";
         assert_eq!(clean_notes(md), "•  Recordar mis datos: entras una vez y listo.\n•  Se actualiza sola: un clic.");
+    }
+
+    /// Uses the zip package.sh builds, when there is one.
+    #[cfg(not(windows))]
+    #[test]
+    fn unzips_the_linux_release() {
+        let Ok(zip) = std::fs::read("dist/BurdenOver-Linux.zip") else { return };
+        let exe = unzip_one(&zip, ZIPPED).expect("BurdenOver inside the zip");
+        assert!(exe.starts_with(b"\x7fELF"));
+        assert!(unzip_one(&zip, "nope").is_none());
+        assert!(unzip_one(&zip[..zip.len() - 30], ZIPPED).is_none());
     }
 
     #[test]
@@ -265,6 +279,8 @@ impl Updater {
         if total.is_some_and(|t| t != data.len() as u64) {
             return Err("Se cortó la descarga.".into());
         }
+        #[cfg(not(windows))]
+        let data = unzip_one(&data, ZIPPED).ok_or_else(|| "La descarga no es válida.".to_string())?;
         // a real program for this platform, not an error page
         let magic: &[u8] = if cfg!(windows) { b"MZ" } else { b"\x7fELF" };
         if data.len() < 1024 * 1024 || !data.starts_with(magic) {
@@ -274,6 +290,42 @@ impl Updater {
         swap(&exe, &data).map_err(|e| format!("No pude reemplazarla ({e})."))?;
         Ok(exe)
     }
+}
+
+/// The bytes of the file `name` inside a .zip (stored or deflated), read through the
+/// zip's central directory. None if it's missing or the archive is damaged.
+#[cfg(not(windows))]
+fn unzip_one(zip: &[u8], name: &str) -> Option<Vec<u8>> {
+    let u16_at = |i: usize| Some(u16::from_le_bytes(zip.get(i..i + 2)?.try_into().ok()?) as usize);
+    let u32_at = |i: usize| Some(u32::from_le_bytes(zip.get(i..i + 4)?.try_into().ok()?) as usize);
+    // the end-of-central-directory record sits in the last 22 bytes, before an optional comment
+    let last = zip.len().checked_sub(22)?;
+    let eocd = (0..=last).rev().take(66_000).find(|&i| u32_at(i) == Some(0x0605_4b50))?;
+    let entries = u16_at(eocd + 10)?;
+    let mut p = u32_at(eocd + 16)?;
+    for _ in 0..entries {
+        if u32_at(p)? != 0x0201_4b50 {
+            return None;
+        }
+        let (method, packed, size) = (u16_at(p + 10)?, u32_at(p + 20)?, u32_at(p + 24)?);
+        let (n, e, c) = (u16_at(p + 28)?, u16_at(p + 30)?, u16_at(p + 32)?);
+        let local = u32_at(p + 42)?;
+        if zip.get(p + 46..p + 46 + n)? == name.as_bytes() {
+            if u32_at(local)? != 0x0403_4b50 {
+                return None;
+            }
+            let start = local + 30 + u16_at(local + 26)? + u16_at(local + 28)?;
+            let raw = zip.get(start..start.checked_add(packed)?)?;
+            let out = match method {
+                0 => raw.to_vec(),
+                8 => miniz_oxide::inflate::decompress_to_vec_with_limit(raw, size).ok()?,
+                _ => return None,
+            };
+            return (out.len() == size).then_some(out);
+        }
+        p += 46 + n + e + c;
+    }
+    None
 }
 
 /// Put `data` at `exe`, even while `exe` is the program running right now.
