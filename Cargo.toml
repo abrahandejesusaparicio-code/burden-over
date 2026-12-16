@@ -1,0 +1,36 @@
+[package]
+name = "burden-over"
+version = "1.1.0"
+edition = "2024"
+description = "Envía tus encuestas pendientes de Moodle ULatina en un solo paso."
+license = "MIT"
+repository = "https://github.com/abrahandejesusaparicio-code/burden-over"
+
+[dependencies]
+eframe = { version = "0.38", default-features = false, features = ["glow", "wayland", "x11", "default_fonts", "clipboard"] }
+ureq = { version = "3", default-features = false, features = ["rustls"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+dirs = "7"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+image = { version = "0.25", default-features = false, features = ["png"] }
+open = "5"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+strip = true
+
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3
+
+[target.'cfg(windows)'.dependencies]
+mslnk = "0.1"
+winreg = "0.55"
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Security_Cryptography"] }
+
+[build-dependencies]
+embed-resource = "3"
