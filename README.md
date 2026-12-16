@@ -54,7 +54,7 @@ desbloquean.
 ## 📥 Instalación
 
 > [!TIP]
-> Descarga desde **[Releases](https://github.com/abrahandejesusaparicio-code/burden-over/releases/latest)** solo la primera vez. Desde la versión 1.2 la app avisa cuando hay una nueva: pulsa **Actualizar a la versión…** en la barra de arriba y se actualiza sola.
+> Descarga desde **[Releases](https://github.com/abrahandejesusaparicio-code/burden-over/releases/latest)** solo la primera vez. Desde la versión 1.1 la app avisa cuando hay una nueva: pulsa **Actualizar a la versión…** en la barra de arriba y se actualiza sola.
 
 ### 🪟 Windows
 
@@ -83,8 +83,8 @@ La primera vez se copia a `~/.local/bin/burden-over` y crea su entrada en el **m
 
 Al abrirse, la app pregunta a GitHub cuál es la última versión. Si hay una más nueva, aparece
 **Actualizar a la versión X** en la barra de arriba: la descarga, reemplaza la copia instalada y se
-reinicia (sin la advertencia de Windows, porque no pasa por el navegador). Si tienes la 1.1 o
-anterior, descarga la nueva a mano una vez y ábrela.
+reinicia (sin la advertencia de Windows, porque no pasa por el navegador). Si tienes una copia
+anterior a la 1.1, descarga la nueva a mano una vez y ábrela.
 
 ### 🗑️ Desinstalar
 
@@ -214,7 +214,7 @@ submitted; this app finds every pending one across all your courses and submits 
 the rating you choose (globally or per course), follows surveys that unlock in a chain, and verifies
 nothing is left.
 
-- **Download:** [Releases](https://github.com/abrahandejesusaparicio-code/burden-over/releases/latest): `BurdenOver-Windows.exe` or `BurdenOver-Linux.zip`. It installs itself on first run and, from 1.2 on, updates itself in one click.
+- **Download:** [Releases](https://github.com/abrahandejesusaparicio-code/burden-over/releases/latest): `BurdenOver-Windows.exe` or `BurdenOver-Linux.zip`. It installs itself on first run and, from 1.1 on, updates itself in one click.
 - **How:** Moodle's mobile web-service API (`moodle_mobile_app`), not browser automation.
 - **Privacy:** talks only to the university's Moodle. Optional "remember me" stores your credentials locally (DPAPI-encrypted on Windows, a `0600` file on Linux).
 - **Build:** `cargo build --release`; try it offline with `--demo`.
